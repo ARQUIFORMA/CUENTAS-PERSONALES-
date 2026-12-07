@@ -14,7 +14,12 @@
   var KEY = "brasa-db-v1", QKEY = "brasa-cola-v1", SKEY = "brasa-sheets";
   function load(k, d){ try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } }
   function save(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){ console.error(e); } }
+  var DEF_URL = "https://script.google.com/macros/s/AKfycbz3sgCJxrxdkN4gDbo10hfYTcUPlxYA8HvSlpf3O5_Vo95uxITZT3-gbAgnoQHs1qCApw/exec";
   var store = load(KEY, {}), queue = load(QKEY, []), conf = load(SKEY, {});
+  /* Enlace de vinculación: abre la app una vez con #clave-TUCLAVE y queda conectada en ese dispositivo. */
+  var kh = (location.hash || "").match(/^#clave-([A-Za-z0-9_\-]+)$/);
+  var linkedNow = false;
+  if (kh){ conf = {url:conf.url || DEF_URL, token:kh[1]}; save(SKEY, conf); linkedNow = true; try { history.replaceState(null, "", location.pathname + location.search + "#inicio"); } catch(e){ location.hash = "inicio"; } }
   var subs = new Set(), meta = {fromCache:false, hasPendingWrites:false};
   function clone(o){ return JSON.parse(JSON.stringify(o)); }
   function notify(){ save(KEY, store); subs.forEach(function(f){ try { f(); } catch(e){ console.error(e); } }); }
@@ -38,7 +43,7 @@
     onSnapshot:function(n){ var f = function(){ n(qs(c)); }; subs.add(f); setTimeout(f, 0); return function(){ subs.delete(f); }; } }; }
 
   /* ---- sincronización con Google Sheets ---- */
-  var firstConnect = false, timer = null, busy = false, statusTxt = conf.url ? "Conectando con Google Sheets…" : "Sin conectar: los datos solo están en este navegador.";
+  var firstConnect = linkedNow, timer = null, busy = false, statusTxt = conf.url ? "Conectando con Google Sheets…" : "Tu hoja ya está puesta. Escribe la clave (pestaña Léeme de la hoja) y pulsa Conectar.";
   function hora(){ return new Date().toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit"}); }
   function setStatus(t){ statusTxt = t; var el = document.getElementById("shStatus"); if (el) el.textContent = t; }
   function schedule(ms){ clearTimeout(timer); timer = setTimeout(flush, ms == null ? 500 : ms); }
@@ -80,7 +85,7 @@
     } catch(e){ setStatus("No se pudo leer la hoja (" + e.message + "). Revisa la dirección y la clave."); }
   }
   async function syncNow(){ await flush(); await pull(); }
-  window.brasaSheets = {url:function(){ return conf.url || ""; }, token:function(){ return conf.token || ""; }, status:function(){ return statusTxt; }};
+  window.brasaSheets = {url:function(){ return conf.url || DEF_URL; }, token:function(){ return conf.token || ""; }, status:function(){ return statusTxt; }};
   document.addEventListener("click", function(e){
     var t = e.target;
     if (t.closest && t.closest("#shSave")){
@@ -107,6 +112,13 @@
   document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "visible") syncNow(); });
   window.addEventListener("online", function(){ syncNow(); });
   window.addEventListener("storage", function(e){ if (e.key === KEY){ store = load(KEY, {}); subs.forEach(function(f){ f(); }); } });
+  window.addEventListener("hashchange", function(){
+    var m = (location.hash || "").match(/^#clave-([A-Za-z0-9_\-]+)$/);
+    if (!m) return;
+    conf = {url:conf.url || DEF_URL, token:m[1]}; save(SKEY, conf); firstConnect = true;
+    try { history.replaceState(null, "", location.pathname + location.search + "#inicio"); } catch(e){}
+    setStatus("Conectando…"); syncNow();
+  });
   if (conf.url) setTimeout(syncNow, 300);
 
   var downloads = {save:async function(o){ var b = o.data instanceof Blob ? o.data : new Blob([o.data]); var a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = o.filename; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500); return {status:"saved"}; }};
